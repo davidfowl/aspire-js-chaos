@@ -2,6 +2,12 @@
 
 A sample repo proving that Aspire can deploy **14 JavaScript framework configurations** using their officially recommended production runtime paths, validated with a weather API that each framework fetches and renders.
 
+This repo targets **Aspire 13.3 stable**. For the upstream guidance behind these patterns, see the official Aspire docs:
+
+- [Deploy JavaScript apps](https://aspire.dev/deployment/javascript-apps/)
+- [JavaScript integration](https://aspire.dev/integrations/frameworks/javascript/)
+- [Aspire AppHost](https://aspire.dev/fundamentals/app-host/)
+
 ## Three Publish Methods
 
 JavaScript frameworks fall into three deployment categories:
@@ -49,12 +55,18 @@ Frameworks where the built server imports unbundled packages from `node_modules`
 `publishAsStaticWebsite` handles the API proxy in production via YARP:
 
 ```typescript
-const api = await builder.addNodeApp('api', './api', 'server.js')
-    .withHttpEndpoint({ port: 3001, env: 'PORT' });
+// Add the Docker Compose deployment target used by aspire deploy.
+await builder.addDockerComposeEnvironment('compose');
 
-await builder.addViteApp('frontend', './frontend')
-    .publishAsStaticWebsite({ apiPath: '/api', apiTarget: api })
-    .withExternalHttpEndpoints();
+// Add the shared weather API and expose its PORT environment variable.
+const api = await builder.addNodeApp('api', './frameworks/api', 'server.js')
+  .withHttpEndpoint({ port: 3001, env: 'PORT' })
+  .withExternalHttpEndpoints();
+
+// Publish the Vite app as static files and proxy browser /api calls to the API.
+await builder.addViteApp('vite', './frameworks/vite', { runScriptName: 'dev' })
+  .publishAsStaticWebsite({ apiPath: '/api', apiTarget: api })
+  .withExternalHttpEndpoints();
 ```
 
 Browser calls `/api/weather` on the same origin → YARP proxies to backend → **no CORS, no URL discovery problem**.
@@ -102,12 +114,30 @@ aspire do docker-compose-down-compose
 Three methods, no special cases needed:
 
 ```typescript
-// Static files + YARP API proxy
-await app.publishAsStaticWebsite({ apiPath: '/api', apiTarget: api })
+// Add the Docker Compose deployment target used by aspire deploy.
+await builder.addDockerComposeEnvironment('compose');
 
-// Self-contained Node server artifact
-await app.publishAsNodeServer('.output/server/index.mjs', { outputPath: '.output' })
+// Add the shared weather API used by all frontend examples.
+const api = await builder.addNodeApp('api', './frameworks/api', 'server.js')
+  .withHttpEndpoint({ port: 3001, env: 'PORT' })
+  .withExternalHttpEndpoints();
+const apiEndpoint = await api.getEndpoint('http');
 
-// Needs node_modules at runtime
-await app.publishAsNpmScript({ startScriptName: 'start' })
+// Static files + YARP API proxy.
+await builder.addViteApp('vite', './frameworks/vite', { runScriptName: 'dev' })
+  .publishAsStaticWebsite({ apiPath: '/api', apiTarget: api })
+  .withExternalHttpEndpoints();
+
+// Self-contained Node server artifact.
+await builder.addViteApp('tanstack-start', './frameworks/tanstack-start', { runScriptName: 'dev' })
+  .publishAsNodeServer('.output/server/index.mjs', { outputPath: '.output' })
+  .withEnvironment('API_URL', apiEndpoint)
+  .withExternalHttpEndpoints();
+
+// Node server that needs node_modules at runtime.
+await builder.addViteApp('nuxt', './frameworks/nuxt', { runScriptName: 'dev' })
+  .publishAsNpmScript({ startScriptName: 'start' })
+  .withEnvironment('API_URL', apiEndpoint)
+  .withEnvironment('NUXT_API_URL', apiEndpoint)
+  .withExternalHttpEndpoints();
 ```
