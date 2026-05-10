@@ -1,6 +1,7 @@
 node_modules/
 dist/
 docker-compose-artifacts/
+aspire-output/
 *.log
 .framework
 .astro/
